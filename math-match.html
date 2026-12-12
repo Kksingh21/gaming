@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Math in game</title>
+<meta name="claude:search" content="A short memory card mini game for children. Flip two cards to match a sum with its answer. It has three board sizes and counts your moves.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: title, level buttons, status line, square card grid */
+:root{--bg:#f0fbf6;--card:#ffffff;--ink:#14352c;--back:#0f8f7d;--line:#bfe3d6;--hit:#ffd35c;--on:#2a1f00}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1d18;--card:#163229;--ink:#eafff7;--back:#1faa94;--line:#2a5446;--hit:#ffcb3d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0c1d18;--card:#163229;--ink:#eafff7;--back:#1faa94;--line:#2a5446;--hit:#ffcb3d;color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font:700 16px ui-rounded,'Nunito',system-ui,sans-serif}
+main{max-width:440px;margin:0 auto;padding-block:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));text-align:center}
+h1{margin:0 0 10px;font-size:1.9rem}
+.levels{display:flex;justify-content:center;gap:8px}
+button{font:inherit;color:var(--ink);cursor:pointer;touch-action:manipulation}
+.levels button{border:2px solid var(--line);background:var(--card);border-radius:12px;padding:8px 14px}
+.levels button[aria-pressed="true"]{background:var(--hit);border-color:var(--hit);color:var(--on)}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#status{min-height:1.5em;margin:12px 0}
+#grid{display:grid;gap:8px}
+.tile{aspect-ratio:3/4;border:0;background:none;padding:0;perspective:600px}
+.in{position:relative;display:block;width:100%;height:100%;transform-style:preserve-3d;transition:transform .35s}
+.face{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border-radius:12px;backface-visibility:hidden;-webkit-backface-visibility:hidden;font-size:clamp(1rem,5.5vw,1.5rem);font-weight:800;white-space:nowrap}
+.front{background:var(--back);color:#fff;font-size:2rem}
+.value{background:var(--card);border:3px solid var(--line);transform:rotateY(180deg)}
+.open .in{transform:rotateY(180deg)}
+.done .value{background:var(--hit);border-color:var(--hit);color:var(--on)}
+.done .in{animation:pop .5s}
+@keyframes pop{50%{transform:rotateY(180deg) scale(1.12)}}
+@media (prefers-reduced-motion:reduce){.in{transition:none}.done .in{animation:none}}
+</style>
+<main>
+  <h1>Math in game</h1>
+  <div class="levels">
+    <button data-pairs="3">Easy</button>
+    <button data-pairs="6">Medium</button>
+    <button data-pairs="8">Hard</button>
+  </div>
+  <div id="status" aria-live="polite"></div>
+  <div id="grid"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const rand=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+let pairs=3,open=[],moves=0,found=0,timer=0;
+
+function sum(){
+  if(pairs===3){const a=rand(1,5),b=rand(1,5);return [`${a}+${b}`,a+b];}
+  if(pairs===6){const a=rand(3,15),b=rand(1,a-1);return Math.random()<.5?[`${a}+${b}`,a+b]:[`${a}−${b}`,a-b];}
+  const a=rand(2,9),b=rand(2,9);return [`${a}×${b}`,a*b];
+}
+function start(n){
+  clearTimeout(timer);
+  pairs=n;open=[];moves=0;found=0;
+  const used=new Set(),cards=[];
+  while(used.size<n){
+    const [q,a]=sum();
+    if(used.has(a))continue;
+    used.add(a);cards.push({text:q,key:a},{text:String(a),key:a});
+  }
+  for(let i=cards.length-1;i>0;i--){const j=rand(0,i);[cards[i],cards[j]]=[cards[j],cards[i]];}
+  $('grid').replaceChildren(...cards.map((c,i)=>{
+    const el=document.createElement('button');
+    el.className='tile';el.setAttribute('aria-label','Hidden card '+(i+1));
+    el.innerHTML=`<span class="in"><span class="face front" aria-hidden="true">?</span><span class="face value" aria-hidden="true">${c.text}</span></span>`;
+    el.onclick=()=>flip(el,c);
+    return el;
+  }));
+  $('grid').style.gridTemplateColumns=`repeat(${n===3?3:4},1fr)`;
+  document.querySelectorAll('[data-pairs]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.pairs===n));
+  $('status').textContent='Match each sum with its answer';
+}
+function flip(el,c){
+  if(open.length===2||el.classList.contains('open'))return;
+  el.classList.add('open');el.setAttribute('aria-label',c.text);
+  open.push({el,c});
+  if(open.length<2)return;
+  moves++;
+  const [x,y]=open;
+  if(x.c.key===y.c.key){
+    x.el.classList.add('done');y.el.classList.add('done');open=[];found++;
+    $('status').textContent=found===pairs?`You win in ${moves} moves! Tap a level to play again`:`Great match! ${pairs-found} to go`;
+  }else{
+    $('status').textContent='Not a pair. Remember these cards';
+    timer=setTimeout(()=>{open.forEach(o=>{o.el.classList.remove('open');o.el.setAttribute('aria-label','Hidden card');});open=[];},1200);
+  }
+}
+document.querySelectorAll('[data-pairs]').forEach(b=>b.onclick=()=>start(+b.dataset.pairs));
+start(3);
+</script>

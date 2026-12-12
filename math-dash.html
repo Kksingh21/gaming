@@ -1,0 +1,322 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}</style>
+<title>Math dash</title>
+<meta name="claude:search" content="A three-lane runner game for children with maths gates. A little robot runs, jumps over crates, collects coins and passes through the gate with the right answer. It has easy, medium and hard levels and unlockable robot colours.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Nunito:wght@600;800&display=swap">
+<style>
+/* Layout: score strip, big sum, tall road canvas with menu over it, three touch buttons */
+:root{--bg:#fff7df;--card:#ffffff;--ink:#2a2157;--muted:#6a6291;--line:#e6d9ae;--accent:#ffb300;--good:#12875a;--bad:#c8323c;
+--display:'Baloo 2',ui-rounded,system-ui,sans-serif;--body:'Nunito',system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171233;--card:#251e4a;--ink:#f6f2ff;--muted:#b9b0e0;--line:#40376d;--accent:#ffc533;--good:#55d9a2;--bad:#ff8089;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#171233;--card:#251e4a;--ink:#f6f2ff;--muted:#b9b0e0;--line:#40376d;--accent:#ffc533;--good:#55d9a2;--bad:#ff8089;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font:600 16px var(--body)}
+main{max-width:480px;margin:0 auto;padding-block:10px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:8px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+h1{margin:0;font:800 1.6rem var(--display)}
+.tools{display:flex;gap:6px}
+.hud{display:flex;justify-content:space-between;gap:8px;font-weight:800;font-variant-numeric:tabular-nums}
+#question.msg{font-size:1.2rem;line-height:2.3}
+#hearts{color:var(--bad);font-size:1.2rem;letter-spacing:2px}
+#question{background:var(--card);border:3px solid var(--accent);border-radius:16px;text-align:center;font:800 clamp(1.6rem,8vw,2.3rem) var(--display);min-height:1.7em;line-height:1.7}
+.stage{position:relative;height:min(62vh,600px);min-height:360px;border-radius:20px;overflow:hidden}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+.panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:safe center;padding:14px;overflow:auto;text-align:center}
+.box{background:var(--card);border-radius:20px;padding:16px;width:100%;max-width:340px;display:flex;flex-direction:column;gap:10px}
+.box h2{margin:0;font:800 1.5rem var(--display)}
+.box p{margin:0;color:var(--muted)}
+button{font:800 1rem var(--body);border:2px solid var(--line);background:var(--card);color:var(--ink);border-radius:14px;padding:10px 14px;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:4px solid var(--ink);outline-offset:2px}
+button.main{background:var(--accent);border-color:var(--accent);color:#2a2157}
+button:disabled{opacity:.45;cursor:default}
+.tools button{padding:6px 10px;font-size:.85rem}
+.skins{display:flex;justify-content:center;gap:8px}
+.skins button{width:58px;padding:6px 0;font-size:.75rem}
+.skins i{display:block;width:26px;height:26px;border-radius:8px;margin:0 auto 3px}
+.skins button[aria-pressed="true"]{border-color:var(--ink)}
+.pad{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:8px}
+.pad button{padding:14px;font-size:1.1rem}
+</style>
+
+<main>
+  <div class="top">
+    <h1>Math dash</h1>
+    <div class="tools">
+      <button id="sound" aria-pressed="true">Sound on</button>
+      <button id="pause" disabled>Pause</button>
+    </div>
+  </div>
+  <div class="hud"><span>Score <b id="score">0</b></span><span>Coins <b id="coins">0</b></span><span id="hearts">♥♥♥♥♥</span></div>
+  <div id="question" aria-live="polite">Ready?</div>
+  <div class="stage">
+    <canvas id="c" aria-label="Running track"></canvas>
+    <div class="panel" id="panel"></div>
+  </div>
+  <div class="pad">
+    <button id="left" aria-label="Move left">◀</button>
+    <button id="jump" class="main">Jump</button>
+    <button id="right" aria-label="Move right">▶</button>
+  </div>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('c'),ctx=cv.getContext('2d'),panel=$('panel');
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const rand=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+const LEVELS={easy:{name:'Easy',about:'+ and − up to 10',time:10},medium:{name:'Medium',about:'up to 30, tables to 5',time:9.5},hard:{name:'Hard',about:'tables to 12, division',time:9}};
+const SKINS=[{c:'#3d8bff',need:0},{c:'#ff5c8a',need:30},{c:'#22b573',need:80},{c:'#9b5cff',need:150}];
+const store={
+  get(k){try{return +localStorage.getItem('dash-'+k)||0}catch(e){return 0}},
+  set(k,v){try{localStorage.setItem('dash-'+k,v)}catch(e){}}
+};
+let skin=store.get('skin'), bank=store.get('bank'), soundOn=true, audio=null;
+let G=null, W=300, H=400, clock=0, last=0, bits=[], shake=0;
+
+function beep(freq,dur,delay=0){
+  if(!soundOn||!audio)return;
+  try{
+    const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+delay;
+    o.type='triangle';o.frequency.value=freq;
+    g.gain.setValueAtTime(.12,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+    o.connect(g).connect(audio.destination);o.start(t);o.stop(t+dur);
+  }catch(e){}
+}
+
+function makeSum(level){
+  let a,b;
+  if(level==='easy'){
+    if(Math.random()<.6){a=rand(1,5);b=rand(1,4);return [`${a} + ${b}`,a+b];}
+    a=rand(3,8);b=rand(1,a-1);return [`${a} − ${b}`,a-b];
+  }
+  const t=rand(1,level==='medium'?3:4);
+  if(level==='medium'){
+    if(t===1){a=rand(5,20);b=rand(2,10);return [`${a} + ${b}`,a+b];}
+    if(t===2){a=rand(10,30);b=rand(2,9);return [`${a} − ${b}`,a-b];}
+    a=rand(2,5);b=rand(2,5);return [`${a} × ${b}`,a*b];
+  }
+  if(t<=2){a=rand(3,12);b=rand(3,12);return [`${a} × ${b}`,a*b];}
+  if(t===3){a=rand(2,12);b=rand(2,12);return [`${a*b} ÷ ${a}`,b];}
+  a=rand(25,90);b=rand(12,60);return [`${a} + ${b}`,a+b];
+}
+
+function ask(){
+  const gate=G.items.find(i=>i.type==='gate'&&!i.gone&&i.z>0);
+  $('question').className=gate?'':'msg';
+  $('question').textContent=gate?gate.text+' = ?':'Keep running!';
+}
+function say(text){G.msgT=1.2;$('question').className='msg';$('question').textContent=text;}
+function hud(){
+  $('score').textContent=G?Math.floor(G.score):0;
+  $('coins').textContent=G?G.coins:0;
+  const h=G?G.hearts:5;
+  $('hearts').textContent='♥'.repeat(h)+'♡'.repeat(5-h);
+  $('hearts').setAttribute('aria-label',h+' hearts');
+}
+function show(html){panel.innerHTML='<div class="box">'+html+'</div>';panel.hidden=false;}
+function menu(title='Run and solve',note='Go through the gate with the right answer. Jump over crates.'){
+  show(`<h2>${title}</h2><p>${note}</p>
+  <div class="skins">${SKINS.map((s,i)=>`<button data-skin="${i}" aria-pressed="${i===skin}" ${bank<s.need?'disabled':''}><i style="background:${s.c}"></i>${bank<s.need?s.need+' coins':'Robot '+(i+1)}</button>`).join('')}</div>
+  ${Object.entries(LEVELS).map(([k,l])=>`<button data-level="${k}" class="${G&&G.level===k?'main':''}">${l.name}: ${l.about}${store.get('best-'+k)?' · best '+store.get('best-'+k):''}</button>`).join('')}`);
+}
+function start(level){
+  try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume();}catch(e){}
+  G={level,state:'run',score:0,coins:0,hearts:5,right:0,lane:0,x:0,jump:0,items:[],step:0,speed:1,safe:0};
+  bits=[];panel.hidden=true;$('pause').disabled=false;$('pause').textContent='Pause';
+  say('Go!');hud();
+}
+function spawn(){
+  const kind=G.step++%3;
+  if(kind===0){
+    const free=rand(-1,1);
+    [-1,0,1].filter(l=>l!==free).slice(0,G.level==='hard'&&G.right>8?2:1).forEach(l=>G.items.push({type:'crate',lane:l,z:1}));
+  }else if(kind===1){
+    const lane=rand(-1,1);
+    [0,.07,.14].forEach(d=>G.items.push({type:'coin',lane,z:.86+d}));
+  }else{
+    const [text,ans]=makeSum(G.level),set=new Set([ans]);
+    while(set.size<3){const v=ans+[-10,-2,-1,1,2,10][rand(0,5)];if(v>=0)set.add(v);}
+    G.items.push({type:'gate',z:1,ans,text,vals:[...set].sort(()=>Math.random()-.5)});
+    if(!(G.msgT>0))ask();
+  }
+}
+function burst(x,y,color,n){
+  if(calm)return;
+  for(let i=0;i<n;i++){const a=Math.random()*7,s=60+Math.random()*240;bits.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-120,life:1,c:color});}
+}
+function hurt(msg){
+  G.hearts--;shake=calm?0:.35;beep(150,.35);say(msg);hud();
+  if(G.hearts<=0)over();
+}
+function over(){
+  G.state='over';$('pause').disabled=true;
+  const score=Math.floor(G.score),k='best-'+G.level,isBest=score>store.get(k);
+  if(isBest)store.set(k,score);
+  bank+=G.coins;store.set('bank',bank);
+  menu(isBest?'New best: '+score:'You scored '+score,`${G.right} right answers and ${G.coins} coins. You have ${bank} coins in total. Pick a level to run again.`);
+}
+function hit(it){
+  if(it.type==='coin'){
+    if(it.lane===G.lane){it.gone=true;G.coins++;G.score+=5;beep(880,.1);beep(1320,.12,.06);burst(laneX(G.lane,1),H*.78,'#ffc533',8);hud();}
+  }else if(it.type==='crate'){
+    if(it.lane===G.lane&&G.jump<=0){it.gone=true;burst(laneX(G.lane,1),H*.82,'#b5722f',18);hurt('Ouch! Jump the crates');}
+  }else{
+    if(it.vals[G.lane+1]===it.ans){
+      it.gone=true;G.right++;G.score+=50;if(G.level!=='easy')G.speed=Math.min(1.15,G.speed+.01);
+      [523,659,784].forEach((f,i)=>beep(f,.18,i*.09));
+      burst(W/2,H*.55,'#22b573',20);burst(W/2,H*.55,'#ffc533',20);
+      say('Great! '+it.text+' = '+it.ans);hud();
+    }else{it.gone=true;hurt(it.text+' = '+it.ans);}
+  }
+}
+
+const horizon=()=>H*.24;
+const scale=z=>1/(1+3*Math.max(z,-.1));
+const laneW=()=>W*.29;
+const laneX=(lane,s)=>W/2+lane*laneW()*s;
+const rowY=s=>horizon()+(H*.86-horizon())*s;
+function box(x,y,w,h,r,fill){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();}
+function circle(x,y,r,fill){ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fillStyle=fill;ctx.fill();}
+
+function scenery(){
+  const hz=horizon(),sky=ctx.createLinearGradient(0,0,0,hz);
+  sky.addColorStop(0,'#5bbcff');sky.addColorStop(1,'#d5f1ff');
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,hz);
+  circle(W*.82,hz*.38,hz*.17,'#ffe066');
+  for(let i=0;i<3;i++){
+    const x=((i*W*.45+(calm?0:clock*12))%(W+120))-60,y=hz*(.25+.2*(i%2));
+    circle(x,y,14,'#fff');circle(x+17,y-7,18,'#fff');circle(x+36,y,13,'#fff');
+  }
+  circle(W*.18,hz+30,70,'#7fd36b');circle(W*.75,hz+45,95,'#66c45a');
+  ctx.fillStyle='#8ddb6c';ctx.fillRect(0,hz,W,H-hz);
+  const half=laneW()*1.55,far=scale(1.4);
+  ctx.beginPath();ctx.moveTo(W/2-half*far,rowY(far));ctx.lineTo(W/2+half*far,rowY(far));
+  ctx.lineTo(W/2+half*1.3,rowY(1.3));ctx.lineTo(W/2-half*1.3,rowY(1.3));ctx.fillStyle='#6d6a8f';ctx.fill();
+  ctx.strokeStyle='#ffffffaa';
+  const scroll=(G&&!calm)?G.roll||0:0;
+  for(let i=0;i<10;i++){
+    const z=((i*.14-scroll)%1.4+1.4)%1.4-.06,s1=scale(z),s2=scale(z+.06);
+    for(const side of [-.5,.5]){
+      ctx.lineWidth=5*s1;ctx.beginPath();ctx.moveTo(laneX(side,s1),rowY(s1));ctx.lineTo(laneX(side,s2),rowY(s2));ctx.stroke();
+    }
+    for(const side of [-1,1]){
+      const x=W/2+side*(half+26)*s1,y=rowY(s1);
+      box(x-4*s1,y-30*s1,8*s1,30*s1,2,'#8a5a2b');circle(x,y-42*s1,22*s1,'#2f9e55');
+    }
+  }
+}
+function drawItem(it){
+  const s=scale(it.z),y=rowY(s),lw=laneW()*s;
+  if(it.type==='crate'){
+    const x=laneX(it.lane,s),w=lw*.7,h=lw*.5;
+    box(x-w/2,y-h,w,h,5*s,'#c9853b');
+    ctx.strokeStyle='#7a4a18';ctx.lineWidth=4*s;ctx.strokeRect(x-w/2+4*s,y-h+4*s,w-8*s,h-8*s);
+    ctx.beginPath();ctx.moveTo(x-w/2+4*s,y-4*s);ctx.lineTo(x+w/2-4*s,y-h+4*s);ctx.stroke();
+  }else if(it.type==='coin'){
+    const x=laneX(it.lane,s),r=lw*.17,flip=calm?1:Math.abs(Math.cos(clock*5+it.z*9))*.8+.2;
+    ctx.save();ctx.translate(x,y-r*1.8);ctx.scale(flip,1);
+    circle(0,0,r,'#ffb300');circle(0,0,r*.68,'#ffe066');ctx.restore();
+  }else{
+    ['#7b4fd6','#e8445a','#0f8f7d'].forEach((c,i)=>{
+      const x=laneX(i-1,s),w=lw*.9,h=lw*.85;
+      box(x-w/2,y-h,w,h,12*s,c);
+      ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.font=`800 ${Math.max(14,lw*.42)}px 'Baloo 2',system-ui,sans-serif`;
+      ctx.fillText(it.vals[i],x,y-h*.55);
+    });
+  }
+}
+function robot(){
+  const u=laneW()*.2,x=W/2+(G?G.x:0)*laneW(),color=SKINS[skin].c;
+  const up=G&&G.jump>0?Math.sin(Math.PI*(1-G.jump/1.1))*u*3.4:0;
+  const run=G&&G.state==='run'&&!calm?Math.sin(clock*14):0,y=rowY(1)-up;
+  ctx.fillStyle='#0003';ctx.beginPath();ctx.ellipse(x,rowY(1)+4,u*1.4,u*.35,0,0,7);ctx.fill();
+  box(x-u*.75,y-u*.9+run*5,u*.55,u*.9,4,'#2a2157');box(x+u*.2,y-u*.9-run*5,u*.55,u*.9,4,'#2a2157');
+  box(x-u*1.45,y-u*2.2-run*6,u*.45,u*1.2,6,'#2a2157');box(x+u,y-u*2.2+run*6,u*.45,u*1.2,6,'#2a2157');
+  box(x-u,y-u*2.4,u*2,u*1.6,u*.45,color);
+  box(x-u*.6,y-u*2,u*1.2,u*.8,u*.2,'#ffffff55');
+  box(x-u*1.1,y-u*4,u*2.2,u*1.55,u*.55,color);
+  box(x-u*.8,y-u*3.65,u*1.6,u*.75,u*.3,'#1c1740');
+  circle(x-u*.35,y-u*3.27,u*.16,'#7ff6ff');circle(x+u*.35,y-u*3.27,u*.16,'#7ff6ff');
+  ctx.fillStyle='#2a2157';ctx.fillRect(x-2,y-u*4.5,4,u*.5);circle(x,y-u*4.55,u*.2,'#ffc533');
+}
+function update(dt){
+  const L=LEVELS[G.level],v=G.speed/L.time*dt;
+  G.roll=(G.roll||0)+v;G.score+=dt*3;
+  G.jump=Math.max(0,G.jump-dt);
+  if(G.msgT>0){G.msgT-=dt;if(G.msgT<=0)ask();}
+  G.x+=(G.lane-G.x)*Math.min(1,dt*14);
+  const newest=G.items[G.items.length-1];
+  if(!newest||newest.z<(newest.type==='gate'?.55:.68))spawn();
+  for(const it of G.items){
+    const before=it.z;it.z-=v;
+    if(before>0&&it.z<=0&&G.state==='run')hit(it);
+  }
+  G.items=G.items.filter(i=>!i.gone&&i.z>-.09);
+  $('score').textContent=Math.floor(G.score);
+}
+function frame(t){
+  const dt=Math.min((t-last)/1000,.05)||0;last=t;
+  const w=cv.clientWidth,h=cv.clientHeight,d=Math.min(devicePixelRatio||1,2);
+  if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d);}
+  W=w;H=h;ctx.setTransform(d,0,0,d,0,0);
+  const playing=G&&G.state==='run';
+  if(!G||G.state!=='pause')clock+=dt;
+  if(playing)update(dt);
+  shake=Math.max(0,shake-dt);
+  if(shake)ctx.translate((Math.random()-.5)*14,(Math.random()-.5)*14);
+  scenery();
+  const items=G?[...G.items].sort((a,b)=>b.z-a.z):[];
+  items.filter(i=>i.z>0).forEach(drawItem);
+  robot();
+  items.filter(i=>i.z<=0).forEach(drawItem);
+  if(!G||G.state!=='pause')bits.forEach(p=>{p.life-=dt;p.vy+=520*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;});
+  bits=bits.filter(p=>p.life>0);
+  bits.forEach(p=>box(p.x,p.y,7,7,2,p.c));
+  requestAnimationFrame(frame);
+}
+
+function move(d){if(G&&G.state==='run'){G.lane=Math.max(-1,Math.min(1,G.lane+d));}}
+function jump(){if(G&&G.state==='run'&&G.jump<=0){G.jump=1.1;beep(440,.15);}}
+function pause(force){
+  if(!G||G.state==='over')return;
+  if(G.state==='run'){G.state='pause';$('pause').textContent='Resume';show('<h2>Paused</h2><button class="main" data-resume>Keep running</button>');}
+  else if(force!==true){G.state='run';$('pause').textContent='Pause';panel.hidden=true;}
+}
+panel.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.level)start(b.dataset.level);
+  else if('resume' in b.dataset)pause();
+  else if(b.dataset.skin){
+    skin=+b.dataset.skin;store.set('skin',skin);
+    panel.querySelectorAll('[data-skin]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  }
+});
+$('pause').onclick=()=>pause();
+$('sound').onclick=()=>{soundOn=!soundOn;$('sound').textContent=soundOn?'Sound on':'Sound off';$('sound').setAttribute('aria-pressed',soundOn);};
+$('left').onclick=()=>move(-1);$('right').onclick=()=>move(1);$('jump').onclick=jump;
+addEventListener('keydown',e=>{
+  if(e.repeat)return;
+  const k=e.key.toLowerCase();
+  if(k==='arrowleft'||k==='a'){e.preventDefault();move(-1);}
+  else if(k==='arrowright'||k==='d'){e.preventDefault();move(1);}
+  else if(k==='arrowup'||k==='w'||(k===' '&&e.target.tagName!=='BUTTON')){e.preventDefault();jump();}
+  else if(k==='p'||k==='escape')pause();
+});
+let touch=null;
+cv.addEventListener('pointerdown',e=>{touch={x:e.clientX,y:e.clientY};});
+cv.addEventListener('pointerup',e=>{
+  if(!touch)return;
+  const dx=e.clientX-touch.x,dy=e.clientY-touch.y;touch=null;
+  if(dy<-30&&-dy>Math.abs(dx))jump();
+  else if(Math.abs(dx)>30)move(Math.sign(dx));
+  else{const r=cv.getBoundingClientRect(),p=(e.clientX-r.left)/r.width;p<.4?move(-1):p>.6?move(1):jump();}
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause(true);});
+menu();hud();
+requestAnimationFrame(frame);
+</script>
